@@ -54,8 +54,8 @@ The assessment brief names MCP, LangGraph, Docker, embeddings and reranking. It 
 | MCP | Official `mcp` Python SDK (FastMCP) | |
 | Agent | LangGraph | |
 | Vector store | ChromaDB (embedded, persisted at `data/chroma/`, git-ignored) | Qdrant is the fallback if needed. |
-| Embeddings | Local `BAAI/bge-small-en-v1.5` via `sentence-transformers` | No external key. |
-| Reranker | Local cross-encoder (`ms-marco-MiniLM` or `bge-reranker-base`) | |
+| Embeddings | Local `BAAI/bge-small-en-v1.5` via `fastembed` (ONNX, no torch) | No external key. `sentence-transformers`/torch was rejected: see Decisions log. |
+| Reranker | Local cross-encoder `Xenova/ms-marco-MiniLM-L-6-v2` via `fastembed` | Alternative: `BAAI/bge-reranker-base`. |
 | Keyword search | `rank_bm25` (optional, hybrid) | Helps exact numbers and names. |
 | LLM | **Ollama**, model `qwen2.5:7b`, run on the **host** (not in Docker) | Free, no key, no rate limits. Machine has 16 GB RAM. Fallback: `llama3.1:8b`, or Groq (not adopted, to avoid another dependency). |
 | LLM client | `langchain-ollama` | Single LLM dependency. |
@@ -98,7 +98,7 @@ Follow existing naming, folder structure, formatting and error-handling patterns
 | Phase | Name | Status |
 | --- | --- | --- |
 | 0 | Project setup | Done (commit "Phase 0: project skeleton") |
-| 1 | Ingestion, indexing and retrieval | Not started |
+| 1 | Ingestion, indexing and retrieval | Done (BM25 hybrid deferred; add only if eval shows a need) |
 | 2 | Auth, access control and audit logging | Not started |
 | 3 | MCP server | Not started |
 | 4 | LangGraph agent | Not started |
@@ -113,7 +113,10 @@ Target schedule: roughly 14 days from 26 Nov to the 10 Dec deadline. Keep a buff
 - Ollama installed and `qwen2.5:7b` pulled and verified.
 - `instructions/` removed from git and ignored.
 
-### Phase 1: Ingestion, indexing and retrieval
+### Phase 1: Ingestion, indexing and retrieval (done)
+Implemented in `app/config.py`, `app/ingest/{parser,chunker,indexer}.py`, `app/retrieval/{access,models,search}.py`; tests in `tests/` (29 passing). Build the index with `python -m app.ingest.indexer` (237 chunks). Public entry point: `app.retrieval.search.search(query, team, top_k=5, candidates=20)`. Citation format: `<Title> v<version>, [<chapter>, ]<section>`. Reranker scores separate relevant (above about 6) from irrelevant (below about -7) clearly; use this as the basis for the Phase 4 relevance threshold, then tune it in Phase 6.
+
+Original plan:
 1. **Parse** each Markdown file: front matter (`title`, `doc_id`, `team`, `date`, `version`, `status`, optional `confidentiality`) plus body.
 2. **Split by section.**
    - Small docs: one chunk per `##` heading.
@@ -198,6 +201,10 @@ The answer key itself lives only in local `instructions/test_questions_all.md`. 
 LLM_HOST=http://localhost:11434
 LLM_MODEL=qwen2.5:7b
 DOCS_DIR=data/docs
+CHROMA_DIR=data/chroma
+MODEL_CACHE_DIR=data/models
+EMBED_MODEL=BAAI/bge-small-en-v1.5
+RERANK_MODEL=Xenova/ms-marco-MiniLM-L-6-v2
 ```
 
 Local setup:
@@ -205,13 +212,16 @@ Local setup:
 ```
 python3.12 -m venv .venv
 source .venv/bin/activate
+pip install -r requirements-dev.txt
 cp .env.example .env
 ollama serve                 # separate terminal, if not already running
 ollama pull qwen2.5:7b
 curl http://localhost:11434/api/tags   # should list qwen2.5:7b
+python -m app.ingest.indexer           # builds data/chroma (first run downloads models to data/models)
+python -m pytest                       # first run needs network to download the models
 ```
 
-No application code or `requirements.txt` exists yet; they are added from Phase 1.
+Dev machine note: this is an Intel Mac (`x86_64`), where the newest PyTorch is 2.2.2. That is why the project uses `fastembed` (ONNX) instead of `sentence-transformers`.
 
 ## 11. Decisions log
 
@@ -222,6 +232,10 @@ No application code or `requirements.txt` exists yet; they are added from Phase 
 | 2026-11-26 | ChromaDB embedded | Metadata filtering with no extra service. |
 | 2026-11-26 | Python 3.12 (venv and Docker) | Local 3.14 is too new for ML packages. |
 | 2026-11-26 | `instructions/` git-ignored | Contains the answer key, which must not be shipped or indexed. |
+| 2026-11-26 | `fastembed` (ONNX) instead of `sentence-transformers` | Dev machine is Intel Mac: PyTorch 2.2.2 is the last build there and breaks with current numpy and transformers. fastembed runs the same bge and MiniLM models, avoids torch, and gives a much smaller Docker image. |
+| 2026-11-26 | Models cached in `data/models/` (git-ignored) | Lets Docker bake or mount the models so startup works offline. |
+| 2026-11-26 | BM25 hybrid search deferred | Reranker already ranks the right section first on spot checks; add only if Phase 6 eval shows misses on exact numbers. |
+| 2026-11-26 | Unknown or empty teams see only `all` documents | Deny by default in `app/retrieval/access.py`. |
 | 2026-11-26 | Groq not adopted | Avoid a second LLM dependency; free-tier limits could break eval runs. |
 
 ## 12. Instructions for any coding tool or agent working here

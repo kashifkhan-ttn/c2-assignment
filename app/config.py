@@ -1,0 +1,25 @@
+"""Central configuration, read from environment variables (see .env.example)."""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+load_dotenv(PROJECT_ROOT / ".env")
+
+
+def _path(name: str, default: str) -> Path:
+    """Read a path from the environment; relative paths resolve from the project root."""
+    path = Path(os.getenv(name, default))
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+DOCS_DIR = _path("DOCS_DIR", "data/docs")
+CHROMA_DIR = _path("CHROMA_DIR", "data/chroma")
+MODEL_CACHE_DIR = _path("MODEL_CACHE_DIR", "data/models")
+
+COLLECTION_NAME = "knowledge"
+EMBED_MODEL = os.getenv("EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+RERANK_MODEL = os.getenv("RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2")

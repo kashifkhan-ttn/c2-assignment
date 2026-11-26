@@ -2,6 +2,6 @@
 .env
 __pycache__/
 data/chroma/
+data/models/
 *.pyc
 instructions/
-
