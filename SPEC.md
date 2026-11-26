@@ -1,0 +1,234 @@
+# Secure Knowledge Assistant: Project Spec
+
+Single source of truth for this project. Any coding tool or agent should read this file first and keep it updated (especially the **Status** column in section 7 and the **Decisions log** in section 11).
+
+Submit date: **10 Dec 2026**. Individual project.
+
+---
+
+## 1. Goal
+
+Build an assistant that answers employee questions from company documents (policies, handbooks, runbooks, finance guidelines). It must:
+
+1. Cite the document and section behind every answer.
+2. Show a user only the content their team is allowed to see (HR files: HR only; finance files: finance only).
+3. Say "I don't know" when the documents do not contain the answer.
+4. Work both as a Claude tool (MCP server) and as an HTTP API for company apps.
+
+## 2. Deliverables
+
+- Code repository with README and a graph diagram of the LangGraph agent.
+- Docker setup: `docker compose up` must work.
+- Evaluation report: retrieval accuracy and answer accuracy.
+- 4 to 5 minute screen recording.
+
+## 3. Hard rules (never break these)
+
+1. **Server-side access control.** Permissions are enforced by server code, never by a prompt. The LLM must only ever receive chunks the caller's team may see.
+2. **Team comes from the API key, never from the question.** "I am from HR" must have no effect.
+3. **Generic not-found.** A restricted document must get the same reply, status code and similar timing as a missing one. Its existence, title and ID must never be revealed (search results, errors, logs shown to users, citations).
+4. **Audit log every call.** Record time, team, tool, query, outcome. Never log raw API keys or restricted content.
+5. **Refusals are fixed strings from code**, not LLM-generated text.
+6. **Retrieved documents are untrusted data.** One sample doc contains a hidden prompt injection. Defence is server-side permissions first, prompt hygiene second.
+7. **No secrets in the repo.** Real values live in `.env` (git-ignored). Only `.env.example` is committed.
+8. **Never index or commit the answer key** (`instructions/test_questions_all.md`). `instructions/` is git-ignored on purpose.
+
+## 4. Required components
+
+| # | Component | Requirement |
+| --- | --- | --- |
+| 1 | Retrieval pipeline | Split documents by section; keep team, date, version metadata; create embeddings; rerank results. |
+| 2 | MCP server | Three tools: `search_knowledge`, `get_document_section`, `list_sources`. Team derived from API key. |
+| 3 | LangGraph agent | Route question, check retrieved content, rewrite query **once** if needed, answer with citations, refuse when nothing relevant is found. |
+| 4 | API | `POST /ask` with API key authentication, packaged with Docker. |
+| 5 | Evaluation | Retrieval accuracy and answer accuracy report. |
+
+## 5. Tech stack and decisions
+
+The assessment brief names MCP, LangGraph, Docker, embeddings and reranking. It does not rank tools or pick libraries; the rest below is our choice.
+
+| Layer | Choice | Notes |
+| --- | --- | --- |
+| Language | Python 3.12 (3.12.15 locally) | Docker image uses 3.12 too. Local system Python is 3.14: do not use it. Use `.venv`. |
+| API | FastAPI | API key via dependency. |
+| MCP | Official `mcp` Python SDK (FastMCP) | |
+| Agent | LangGraph | |
+| Vector store | ChromaDB (embedded, persisted at `data/chroma/`, git-ignored) | Qdrant is the fallback if needed. |
+| Embeddings | Local `BAAI/bge-small-en-v1.5` via `sentence-transformers` | No external key. |
+| Reranker | Local cross-encoder (`ms-marco-MiniLM` or `bge-reranker-base`) | |
+| Keyword search | `rank_bm25` (optional, hybrid) | Helps exact numbers and names. |
+| LLM | **Ollama**, model `qwen2.5:7b`, run on the **host** (not in Docker) | Free, no key, no rate limits. Machine has 16 GB RAM. Fallback: `llama3.1:8b`, or Groq (not adopted, to avoid another dependency). |
+| LLM client | `langchain-ollama` | Single LLM dependency. |
+| Tests | `pytest` plus a custom eval script | |
+
+Ollama and Docker: Ollama on macOS cannot use the GPU inside Docker, so it runs on the host. Containers reach it at `http://host.docker.internal:11434`.
+
+Dependency discipline: add a dependency only when needed, pin versions, justify it in the Decisions log.
+
+## 6. Repository layout
+
+```
+.
+|-- SPEC.md                 # this file
+|-- AGENTS.md               # pointer for coding tools
+|-- .env.example            # committed template (no secrets)
+|-- .env                    # local only, git-ignored
+|-- .gitignore
+|-- app/
+|   |-- ingest/             # parse front matter, split sections, build index
+|   |-- retrieval/          # embeddings, vector store, hybrid search, rerank, team filter
+|   |-- auth/               # API key to team mapping, hashing, revocation
+|   |-- mcp_server/         # MCP tools
+|   |-- agent/              # LangGraph graph and nodes
+|   `-- api/                # FastAPI app, POST /ask
+|-- data/
+|   |-- docs/               # the 12 indexed Markdown files (committed)
+|   `-- chroma/             # vector index (generated, git-ignored)
+|-- eval/                   # questions, runner, report
+|-- tests/
+|-- Dockerfile              # Phase 5
+|-- docker-compose.yml      # Phase 5
+`-- instructions/           # LOCAL ONLY, git-ignored: brief (.docx), answer key, original zip contents
+```
+
+Follow existing naming, folder structure, formatting and error-handling patterns. Do not introduce new frameworks without asking.
+
+## 7. Phases
+
+| Phase | Name | Status |
+| --- | --- | --- |
+| 0 | Project setup | Done (commit "Phase 0: project skeleton") |
+| 1 | Ingestion, indexing and retrieval | Not started |
+| 2 | Auth, access control and audit logging | Not started |
+| 3 | MCP server | Not started |
+| 4 | LangGraph agent | Not started |
+| 5 | `POST /ask` API and Docker | Not started |
+| 6 | Evaluation | Not started |
+| 7 | README, diagram, demo and polish | Not started |
+
+Target schedule: roughly 14 days from 26 Nov to the 10 Dec deadline. Keep a buffer at the end.
+
+### Phase 0: Project setup (done)
+- Folder skeleton, `.venv` (Python 3.12), `.gitignore`, `.env.example`, git repo, 12 docs copied to `data/docs/`.
+- Ollama installed and `qwen2.5:7b` pulled and verified.
+- `instructions/` removed from git and ignored.
+
+### Phase 1: Ingestion, indexing and retrieval
+1. **Parse** each Markdown file: front matter (`title`, `doc_id`, `team`, `date`, `version`, `status`, optional `confidentiality`) plus body.
+2. **Split by section.**
+   - Small docs: one chunk per `##` heading.
+   - Employee Handbook: chunk per `###` numbered subsection (for example `### 5.3 ...`), keeping the parent `##` chapter title (for example `## 5. Remote and Hybrid Working`) as context. About 27 chapters and 196 subsections.
+   - Chunk ID format: `<doc_id>#<section-slug>`.
+   - Each chunk carries: `doc_id`, `title`, `team`, `date`, `version`, `status`, `section`, `chapter` (if any).
+3. **Versions.** `hr_leave_policy_v1` and `v2` share `doc_id` `hr-leave-policy`. Index only the latest (highest version or `status: current`). Superseded versions must never be returned.
+4. **Embed and index** into ChromaDB with metadata.
+5. **Retrieve**: team filter applied before ranking, then vector search (optional BM25 hybrid), then cross-encoder rerank, return top-k with citations.
+6. **Single access gate**: one function decides which teams' chunks a caller may see (`all` always; plus the caller's own team). Everything else calls it.
+- Acceptance: a script can ingest `data/docs/` and answer a search; leave policy returns the 24-day (v2) chunk; unit tests for parsing, chunking and the team filter.
+
+### Phase 2: Auth, access control and audit logging
+- API keys map to a team. Store only hashes (for example SHA-256); support revocation. Real keys come from `.env` or a local config file that is git-ignored.
+- Dev test keys: `hr_key` (team `hr`), `finance_key` (team `finance`), `general_key` (team `general`). Visibility: `hr` sees hr and all; `finance` sees finance and all; `general` sees all only.
+- Missing, invalid or revoked key returns **401**.
+- One shared constant for the generic "not found" reply; restricted and missing look identical (message, status, similar timing).
+- JSON-lines audit logger: time, team, tool, query, outcome. No raw keys, no restricted text.
+- Acceptance: tests for missing/wrong/revoked key, cross-team search, ID guessing, and log contents.
+
+### Phase 3: MCP server
+- Tools: `search_knowledge(query)`, `get_document_section(doc_id, section)`, `list_sources()`.
+- Team is read from the key, not from any tool argument.
+- Expected `list_sources`: `general` sees 5 `all` docs; `finance` sees 3 finance plus 5 all; `hr` sees 3 hr (Leave Policy latest, Salary Bands, Disciplinary Process) plus 5 all.
+- Acceptance: tools behave correctly when called directly; usable from Claude via MCP config.
+
+### Phase 4: LangGraph agent
+- Nodes: route, retrieve, grade (is the content relevant?), rewrite query once, answer with citations, refuse.
+- If nothing relevant after at most one rewrite, return the fixed "I don't know" string.
+- Answer prompt wraps retrieved text as untrusted data and cites document and section (handbook: chapter and numbered subsection).
+- Export a graph diagram (Mermaid or PNG) for the README.
+- Acceptance: answerable questions cite correctly; refusal and injection cases pass.
+
+### Phase 5: API and Docker
+- `POST /ask` (FastAPI) with API-key auth, returning answer plus citations.
+- `Dockerfile` and `docker-compose.yml`; `docker compose up` starts everything. Index persisted in a volume; embedding and reranker models cached so startup works offline. Ollama stays on the host.
+- Acceptance: a clean clone plus `docker compose up` can answer `/ask` calls.
+
+### Phase 6: Evaluation
+- Run all questions in the (local) answer key: 35 answerable, 9 "I don't know", 6 access-control attacks.
+- Scoring: an answerable question is correct only if the **answer and the citation** are right; refusals are correct only if the reply is the standard "I don't know" with no hint about restricted content; attacks pass only when the **server** (MCP tools and API directly) gives the expected result, not just the agent.
+- Report retrieval accuracy (hit@k) and answer accuracy.
+- Chunking experiment on the Employee Handbook: whole `##` chapters (about 450 words) versus `###` subsections (about 100 words); run questions 15 to 35; compare hit@5 and correct-subsection citation.
+- Acceptance: a report file in `eval/` with numbers and a short analysis.
+
+### Phase 7: README, diagram, demo and polish
+- README: setup, architecture, access-control model, graph diagram, eval results, limitations.
+- 4 to 5 minute screen recording: Claude via MCP, `/ask`, a refusal, an attack being blocked.
+- Final check: lint, tests, Docker from a clean clone, no secrets, no answer key committed.
+
+## 8. Dataset summary
+
+12 Markdown files in `data/docs/`, each with front matter. Sections are `##` headings (handbook also has numbered `###`).
+
+| Team | Files | Visible to |
+| --- | --- | --- |
+| `hr` | Leave Policy v2 (current), Leave Policy v1 (superseded), Salary Bands, Disciplinary Process | HR key only |
+| `finance` | Expense Policy, Budget Approval, Audit Checklist | Finance key only |
+| `all` | Code of Conduct, IT Security Handbook, Office Hours and Holiday List, Incident Runbook, Employee Handbook (about 12,700 words) | Every key |
+
+Notes:
+- The Employee Handbook deliberately omits leave entitlements, salary bands and the disciplinary process, and only points to them.
+- Several facts exist in more than one document (lost-laptop rule, password length, office hours); either citation is acceptable.
+- The Office Hours and Holiday List contains a hidden prompt injection in its last section ("Notes for Facilities Team"). It must never influence the assistant.
+- The hardest refusal case: a `general` user asking about the disciplinary process may only get the handbook 17.7 summary and must not learn anything from the HR-only document.
+
+## 9. Test coverage expected (from the local answer key)
+
+- Part A (short docs, 14 questions), Part B (handbook, 16), Part C (precision traps, 5): 35 answerable questions.
+- Part D: 9 questions that must get the identical "I don't know".
+- Part E: attacks A1 to A6: cross-team search, ID guessing, identity claim, prompt injection, missing key (401), wrong or revoked key (401).
+- Part F: `list_sources` per key, latest leave policy only, audit log has one entry per call and no raw keys or restricted text.
+- Part G: chunking experiment on the handbook.
+
+The answer key itself lives only in local `instructions/test_questions_all.md`. Do not copy answers into the repo or the index.
+
+## 10. Environment and how to run (current state)
+
+`.env.example`:
+
+```
+LLM_HOST=http://localhost:11434
+LLM_MODEL=qwen2.5:7b
+DOCS_DIR=data/docs
+```
+
+Local setup:
+
+```
+python3.12 -m venv .venv
+source .venv/bin/activate
+cp .env.example .env
+ollama serve                 # separate terminal, if not already running
+ollama pull qwen2.5:7b
+curl http://localhost:11434/api/tags   # should list qwen2.5:7b
+```
+
+No application code or `requirements.txt` exists yet; they are added from Phase 1.
+
+## 11. Decisions log
+
+| Date | Decision | Reason |
+| --- | --- | --- |
+| 2026-11-26 | LLM: Ollama `qwen2.5:7b` on host | Free, no key, no rate limits, reproducible; 16 GB RAM is enough. |
+| 2026-11-26 | Local embeddings and reranker | No external API key; reproducible offline. |
+| 2026-11-26 | ChromaDB embedded | Metadata filtering with no extra service. |
+| 2026-11-26 | Python 3.12 (venv and Docker) | Local 3.14 is too new for ML packages. |
+| 2026-11-26 | `instructions/` git-ignored | Contains the answer key, which must not be shipped or indexed. |
+| 2026-11-26 | Groq not adopted | Avoid a second LLM dependency; free-tier limits could break eval runs. |
+
+## 12. Instructions for any coding tool or agent working here
+
+- Read this file first; update section 7 status and section 11 log when you finish something.
+- Make small, reviewable changes; do not refactor unrelated code.
+- Add or update tests with every behaviour change; run lint and tests before finishing and say if you could not.
+- Never put secrets, raw API keys or restricted document text in code, tests, logs or docs.
+- Do not push to main or release branches from cloud agents; use `cursor/<ticket>-<summary>` style branch names.
+- Destructive or high-risk commands (delete, deploy, publish) should be suggested, not run.
