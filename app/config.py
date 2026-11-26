@@ -20,6 +20,12 @@ DOCS_DIR = _path("DOCS_DIR", "data/docs")
 CHROMA_DIR = _path("CHROMA_DIR", "data/chroma")
 MODEL_CACHE_DIR = _path("MODEL_CACHE_DIR", "data/models")
 
+API_KEYS_FILE = _path("API_KEYS_FILE", "data/api_keys.json")
+AUDIT_LOG_FILE = _path("AUDIT_LOG_FILE", "data/audit.log")
+
 COLLECTION_NAME = "knowledge"
 EMBED_MODEL = os.getenv("EMBED_MODEL", "BAAI/bge-small-en-v1.5")
 RERANK_MODEL = os.getenv("RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2")
+
+# Reranker score below which a result counts as not relevant. Provisional; tuned in Phase 6.
+MIN_RELEVANCE_SCORE = float(os.getenv("MIN_RELEVANCE_SCORE", "-3.0"))

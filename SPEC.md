@@ -84,8 +84,9 @@ Dependency discipline: add a dependency only when needed, pin versions, justify 
 |-- data/
 |   |-- docs/               # the 12 indexed Markdown files (committed)
 |   `-- chroma/             # vector index (generated, git-ignored)
+|-- scripts/                # dev tools: api_keys.py (create/list/revoke), search.py, index_stats.py
 |-- eval/                   # questions, runner, report
-|-- tests/
+|-- tests/                  # conftest.py holds the shared session index fixture
 |-- Dockerfile              # Phase 5
 |-- docker-compose.yml      # Phase 5
 `-- instructions/           # LOCAL ONLY, git-ignored: brief (.docx), answer key, original zip contents
@@ -99,7 +100,7 @@ Follow existing naming, folder structure, formatting and error-handling patterns
 | --- | --- | --- |
 | 0 | Project setup | Done (commit "Phase 0: project skeleton") |
 | 1 | Ingestion, indexing and retrieval | Done (BM25 hybrid deferred; add only if eval shows a need) |
-| 2 | Auth, access control and audit logging | Not started |
+| 2 | Auth, access control and audit logging | Done (ID-guessing check on `get_document_section` completes in Phase 3) |
 | 3 | MCP server | Not started |
 | 4 | LangGraph agent | Not started |
 | 5 | `POST /ask` API and Docker | Not started |
@@ -129,7 +130,19 @@ Original plan:
 6. **Single access gate**: one function decides which teams' chunks a caller may see (`all` always; plus the caller's own team). Everything else calls it.
 - Acceptance: a script can ingest `data/docs/` and answer a search; leave policy returns the 24-day (v2) chunk; unit tests for parsing, chunking and the team filter.
 
-### Phase 2: Auth, access control and audit logging
+### Phase 2: Auth, access control and audit logging (done)
+Implemented in `app/auth/keys.py` (keys, `authenticate`, `Unauthorized`), `app/audit.py`, `app/service.py` (`KnowledgeService.search`, the single entry point for MCP and API) and `scripts/api_keys.py`. Tests: `tests/test_keys.py`, `tests/test_audit.py`, `tests/test_service.py`; shared index fixture in `tests/conftest.py`. 53 tests passing.
+
+Usage:
+- Create a key: `python -m scripts.api_keys create <hr|finance|general> "<name>"`. The raw key prints once and is not stored; save it in a password manager.
+- `python -m scripts.api_keys list` and `python -m scripts.api_keys revoke <key_id>`.
+- `scripts/search.py` bypasses API keys on purpose. It is a local debugging tool and must not be exposed over a network.
+
+Notes:
+- Restricted and missing content both return `NOT_FOUND_MESSAGE` with `found=False` and no results, and are logged as `not_found`.
+- Relevance cutoff `MIN_RELEVANCE_SCORE=-3.0` (provisional). Measured top scores: answerable questions 7 to 9.5; missing or restricted questions -7.8 to -10.5. Tune in Phase 6.
+
+Original requirements:
 - API keys map to a team. Store only hashes (for example SHA-256); support revocation. Real keys come from `.env` or a local config file that is git-ignored.
 - Dev test keys: `hr_key` (team `hr`), `finance_key` (team `finance`), `general_key` (team `general`). Visibility: `hr` sees hr and all; `finance` sees finance and all; `general` sees all only.
 - Missing, invalid or revoked key returns **401**.
@@ -236,6 +249,10 @@ Dev machine note: this is an Intel Mac (`x86_64`), where the newest PyTorch is 2
 | 2026-11-26 | Models cached in `data/models/` (git-ignored) | Lets Docker bake or mount the models so startup works offline. |
 | 2026-11-26 | BM25 hybrid search deferred | Reranker already ranks the right section first on spot checks; add only if Phase 6 eval shows misses on exact numbers. |
 | 2026-11-26 | Unknown or empty teams see only `all` documents | Deny by default in `app/retrieval/access.py`. |
+| 2026-11-26 | API keys stored as SHA-256 hashes in `data/api_keys.json` (git-ignored, mode 0600) | Raw keys never touch disk; revocation is a flag. High-entropy random keys do not need a slow hash. |
+| 2026-11-26 | Audit log records `not_found` for both missing and restricted content | The log is internal, but using one outcome keeps the two cases indistinguishable everywhere. |
+| 2026-11-26 | Relevance cutoff `MIN_RELEVANCE_SCORE=-3.0` | Measured gap between relevant and irrelevant scores is wide; provisional until Phase 6. |
+| 2026-11-26 | `KnowledgeService` is the only entry point for callers | MCP tools (Phase 3) and `POST /ask` (Phase 5) both call it, so access rules live in one place. |
 | 2026-11-26 | Groq not adopted | Avoid a second LLM dependency; free-tier limits could break eval runs. |
 
 ## 12. Instructions for any coding tool or agent working here

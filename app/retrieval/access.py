@@ -7,6 +7,9 @@ server code. Nothing in a prompt or a user question can widen it.
 SHARED_TEAM = "all"
 RESTRICTED_TEAMS = frozenset({"hr", "finance"})
 
+# Returned for both missing and restricted content, so a caller cannot tell them apart.
+NOT_FOUND_MESSAGE = "No relevant information was found."
+
 
 def allowed_teams(team: str | None) -> list[str]:
     """Return the document team tags visible to a caller's team.

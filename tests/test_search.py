@@ -3,18 +3,7 @@
 The first run downloads the embedding and reranker models into MODEL_CACHE_DIR.
 """
 
-import pytest
-
-from app.ingest.indexer import build_index
 from app.retrieval.search import search
-
-
-@pytest.fixture(scope="module")
-def chroma_dir(tmp_path_factory):
-    path = tmp_path_factory.mktemp("chroma")
-    count = build_index(chroma_dir=path)
-    assert count > 200
-    return path
 
 
 def test_hr_finds_current_annual_leave(chroma_dir):

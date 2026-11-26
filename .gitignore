@@ -3,5 +3,7 @@
 __pycache__/
 data/chroma/
 data/models/
+data/api_keys.*
+data/audit.log
 *.pyc
 instructions/
