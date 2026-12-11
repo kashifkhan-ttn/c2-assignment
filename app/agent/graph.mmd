@@ -1,0 +1,11 @@
+flowchart TD
+    START --> route
+    route -->|non-empty question| retrieve
+    route -->|empty question| refuse
+    retrieve --> grade
+    grade -->|relevant results| answer
+    grade -->|no results, rewrite unused| rewrite
+    rewrite --> retrieve
+    grade -->|no results after rewrite| refuse
+    answer --> END
+    refuse --> END

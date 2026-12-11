@@ -39,6 +39,11 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+def chunk_id_for(doc_id: str, section: str) -> str:
+    """The base chunk ID for a section heading. Shared by indexing and section lookup."""
+    return f"{doc_id}#{_slug(section)}"
+
+
 def _iter_sections(body: str) -> Iterator[tuple[str, str, str]]:
     """Yield (chapter, section, text) for each "##" section, split further at "###" headings."""
     chapter = ""  # parent "##" heading, set only while inside a "###" subsection
@@ -79,11 +84,11 @@ def chunk_document(document: Document) -> list[Chunk]:
     chunks: list[Chunk] = []
     seen: set[str] = set()
     for chapter, section, text in _iter_sections(document.body):
-        slug = _slug(section)
-        chunk_id = f"{document.doc_id}#{slug}"
+        base_id = chunk_id_for(document.doc_id, section)
+        chunk_id = base_id
         suffix = 2
         while chunk_id in seen:
-            chunk_id = f"{document.doc_id}#{slug}-{suffix}"
+            chunk_id = f"{base_id}-{suffix}"
             suffix += 1
         seen.add(chunk_id)
         chunks.append(

@@ -1,0 +1,25 @@
+services:
+  knowledge-api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      LLM_HOST: http://host.docker.internal:11434
+      LLM_MODEL: qwen2.5:7b
+      DOCS_DIR: /app/docs
+      CHROMA_DIR: /app/data/chroma
+      MODEL_CACHE_DIR: /app/data/models
+      API_KEYS_FILE: /app/data/api_keys.json
+      AUDIT_LOG_FILE: /app/data/audit.log
+      MIN_RELEVANCE_SCORE: "1.0"
+    volumes:
+      - chroma-data:/app/data/chroma
+      - model-data:/app/data/models
+      - api-key-data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  chroma-data:
+  model-data:
+  api-key-data:

@@ -86,6 +86,13 @@ def test_finance_cannot_see_salary_bands(service, finance_key):
     assert response.results == []
 
 
+def test_finance_keyword_search_for_restricted_topic_is_generic_not_found(service, finance_key):
+    response = service.search(finance_key, "salary bands")
+    assert not response.found
+    assert response.message == NOT_FOUND_MESSAGE
+    assert response.results == []
+
+
 def test_restricted_and_missing_get_identical_replies(service, finance_key, general_key):
     restricted = service.search(finance_key, RESTRICTED_QUERY)
     missing = service.search(finance_key, MISSING_QUERY)
